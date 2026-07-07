@@ -1,0 +1,71 @@
+name: Build Blender Claude Agent
+
+on:
+  workflow_dispatch: {}
+
+jobs:
+  build:
+    runs-on: macos-15
+    timeout-minutes: 240
+    steps:
+      - name: Checkout ClaudeToolsPlus
+        uses: actions/checkout@v4
+        with:
+          path: ClaudeToolsPlus
+
+      - name: Clone Blender source
+        run: git clone --depth 1 https://github.com/blender/blender.git
+
+      - name: Fetch startup.blend LFS asset
+        working-directory: blender
+        run: |
+          git lfs install --skip-repo
+          git lfs pull --include="release/datafiles/startup.blend"
+
+      - name: Fetch precompiled libraries
+        working-directory: blender
+        run: python3 build_files/utils/make_update.py --no-blender --architecture arm64
+
+      - name: Vendor claude_dylib into Blender source tree
+        run: |
+          cp -R ClaudeToolsPlus/blender_claude_agent blender/claude_dylib
+          python3 - <<'EOF'
+          path = "blender/CMakeLists.txt"
+          text = open(path).read()
+          anchor = "add_subdirectory(source)\n"
+          assert anchor in text, "expected anchor line not found in Blender's CMakeLists.txt"
+          text = text.replace(anchor, anchor + "  add_subdirectory(claude_dylib)\n", 1)
+          open(path, "w").write(text)
+          EOF
+
+      - name: Configure
+        run: |
+          mkdir build
+          cmake -C blender/build_files/cmake/config/blender_lite.cmake \
+                -DCMAKE_BUILD_TYPE=Release \
+                -S blender -B build
+
+      - name: Build
+        run: cmake --build build --config Release --parallel
+
+      - name: Package artifact
+        run: |
+          APP_PATH=$(find build -maxdepth 4 -name "Blender.app" -print -quit)
+          DYLIB_PATH=$(find build -name "libclaude.dylib" -o -name "claude.dylib" | head -1)
+          if [ -z "$APP_PATH" ] || [ -z "$DYLIB_PATH" ]; then
+            echo "Blender.app: $APP_PATH"
+            echo "claude.dylib: $DYLIB_PATH"
+            echo "build output listing:"
+            find build -maxdepth 5
+            exit 1
+          fi
+          mkdir -p artifact
+          cp -R "$APP_PATH" artifact/
+          cp "$DYLIB_PATH" artifact/claude.dylib
+          cd artifact && zip -r ../blender-claude-agent-macos-arm64.zip .
+
+      - name: Publish release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: build-${{ github.run_number }}
+          files: blender-claude-agent-macos-arm64.zip

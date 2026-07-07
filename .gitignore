@@ -1,0 +1,9 @@
+.DS_Store
+.venv/
+.claude/
+blender/
+blender-build/
+patched_apps/
+patched_app_data/
+blender_cache/
+*.port
