@@ -14,6 +14,8 @@ jobs:
           path: ClaudeToolsPlus
 
       - name: Clone Blender source
+        env:
+          GIT_LFS_SKIP_SMUDGE: "1"
         run: git clone --depth 1 https://github.com/blender/blender.git
 
       - name: Fetch startup.blend LFS asset
